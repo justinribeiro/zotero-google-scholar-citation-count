@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Google Scholar Citation Count",
-  "version": "7.0.0",
-  "description": "Zotero plugin for fetching numbers of citations from Google Scholar.",
+  "name": "Research Metrics for Zotero",
+  "version": "8.2.0",
+  "description": "Article citations from OpenAlex, Crossref and Google Scholar, with offline SCImago journal rankings.",
   "homepage_url": "https://github.com/justinribeiro/zotero-google-scholar-citation-count",
   "author": "Justin Ribeiro",
   "icons": {
@@ -12,7 +12,7 @@
   "applications": {
     "zotero": {
       "id": "justin@justinribeiro.com",
-      "update_url": "https://raw.githubusercontent.com/justinribeiro/zotero-google-scholar-citation-count/master/update.json",
+      "update_url": "https://raw.githubusercontent.com/justinribeiro/zotero-google-scholar-citation-count/v7.0.0/updates.json",
       "strict_min_version": "9.999",
       "strict_max_version": "10.*"
     }

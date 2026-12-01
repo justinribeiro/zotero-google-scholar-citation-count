@@ -1,6 +1,6 @@
 {
   "name": "zotero-google-scholar-citation-count",
-  "version": "7.0.0",
+  "version": "8.2.0",
   "bugs": {
     "url": "https://github.com/justinribeiro/zotero-google-scholar-citation-count/issues"
   },
@@ -41,7 +41,7 @@
     }
   ],
   "scripts": {
-    "package": "npm run clean && bash -c ./build.sh",
+    "package": "python tools/package_xpi.py",
     "clean": "rm -rf coverage build",
     "test": "jest",
     "make-badges": "istanbul-badges-readme"

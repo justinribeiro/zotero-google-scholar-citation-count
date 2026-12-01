@@ -1,0 +1,22 @@
+SCImago, (n.d.). SJR — SCImago Journal & Country Rank [Portal].
+https://www.scimagojr.com/ | Retrieved 2026-12-01. Indicator year 2025.
+Use and attribution: https://www.scimagolab.com/faqs-2/
+Ranking and definitions: https://www.scimagojr.com/help.php
+
+sjr.json contains the 30,161 journal rows with a reported best quartile
+in the 2025 ranking export. Other publication types and unranked rows are omitted.
+Fields: journal title, ISSNs, SJR best quartile, SJR score, journal H-index,
+category quartiles, country/territory, publisher. The quartile is the best
+across that journal's subject categories for that edition.
+
+CSV distribution: https://github.com/P-M-Ferreira/ranking/blob/main/scimagojr%202025.csv
+CSV SHA-256: ead12360e11e9ebc2f4eb7280315540d0bfac69897f9f3b722ebe5039c43d523
+The same export is mirrored by bastianaravenaulagos/DATOS_SCIMAGO_REVISTAS and
+flonat/flonat-research (Git blob 6a4e1ea4868698dedf7aabb11c8bb87bedc65ac0).
+See tools/build_sjr.py in the source repository to reproduce the conversion.
+
+The bundled edition is the offline starting point. For newer editions the
+plugin checks https://www.scimagojr.com/journalrank.php?out=xls and falls
+back to the annual CSV exports at
+https://github.com/bastianaravenaulagos/DATOS_SCIMAGO_REVISTAS .
+The year displayed in Zotero comes from the active edition of the index.

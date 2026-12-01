@@ -1,7 +1,12 @@
 <linkset>
   <html:link rel="localization" href="gscc-prefs.ftl" />
+  <html:link rel="localization" href="research-metrics.ftl" />
 </linkset>
 <vbox>
+  <checkbox data-l10n-id="gscc-background-enable"
+    preference="extensions.zotero.gscc.useAutoCountUpdate" native="true"/>
+  <html:p data-l10n-id="gscc-background-description"/>
+  <html:p data-l10n-id="gscc-source-note"/>
   <groupbox aria-labelledby="preferences-gscc-api-endpoint">
     <label>
       <html:h2
@@ -73,24 +78,6 @@
         data-l10n-id="preferences-gscc-search-params-explain"
       />
     </vbox>
-    <vbox>
-      <label>
-        <html:h3
-          id="preferences-gscc-useAutoSearch"
-          data-l10n-id="preferences-gscc-useAutoSearch"
-        />
-      </label>
-      <html:p
-        id="preferences-gscc-useAutoSearch-explain"
-        data-l10n-id="preferences-gscc-useAutoSearch-explain"
-      />
-    </vbox>
-    <checkbox
-      id="preferences-gscc-useAutoSearch-cb"
-      data-l10n-id="preferences-gscc-useAutoSearch-cb"
-      preference="extensions.zotero.gscc.useAutoCountUpdate"
-      native="true"
-    />
     <vbox>
       <label>
         <html:h3

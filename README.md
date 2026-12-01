@@ -1,3 +1,31 @@
+# Research Metrics for Zotero 10
+
+This fork builds on Justin Ribeiro's **Google Scholar Citation Count for Zotero**, version 7.0.0. The project traces back to Anton Beloglazov's 2011 plugin. The code uses the Mozilla Public License 2.0. [Upstream project](https://github.com/justinribeiro/zotero-google-scholar-citation-count) · [License](LICENSE) · [简体中文使用说明](README.zh-CN.md)
+
+## What changed
+
+- **Citation counts** come from OpenAlex and Crossref. The item pane shows each source and the date of its last successful lookup. A failed lookup preserves an existing count. A source-reported zero displays as zero.
+- **Automatic updates** check existing and newly imported items in the personal library in batches of up to ten. The scan resumes after a restart and skips counts refreshed in the past seven days. You can disable it in preferences or refresh selected items and collections manually.
+- **Two library columns** show the citation count and the best SJR journal quartile. Zotero checks weekly for a newer annual SCImago edition. When a new edition is available, existing items show the new quartiles automatically. The item pane shows the active year and subject quartiles. Offline, Zotero uses the last downloaded edition or the bundled 2025 index. [Data sources](src/SCImago.txt)
+- **Google Scholar** remains available from the item menu. When Scholar rate-limits a batch, the plugin switches to the open APIs. Existing Scholar counts in the Extra field remain readable.
+
+Automatic lookups send a DOI or bibliographic search terms to the providers. The plugin stores the results in Zotero's Extra field.
+
+## Build and install
+
+With Node.js, npm and Python 3 installed, run the following from the repository root.
+
+```sh
+npm ci
+npm test -- --runInBand
+npm run package
+```
+
+In Zotero 10, open **Tools → Plugins**, choose **Install Plugin From File** in the gear menu, and select `build/research-metrics-8.2.0.xpi`. This build uses the upstream plugin ID, so installing it replaces the existing plugin.
+
+<details>
+<summary>Original README for v7.0.0 and earlier releases</summary>
+
 # Google Scholar Citation Count for Zotero
 
 > Add-on that fetches numbers of citations of your Zotero collection items from Google Scholar, adding the citation count to the extra column for reference and sorting.
@@ -93,4 +121,4 @@ If you're not, the gist is this: there are a _lot_ of versions of this plugin fr
 
 Regardless of those various patchwork forks, I've decided to do a quick rewrite to clean up and resolve some oddness I had noticed in other variations. I'm basically mixing a lot of old knowledge (hello Firefox Add-On system...[those were the days my old friend](https://www.youtube.com/watch?v=Iu2aOk6b_Gs)) and a lot of new knowledge (ECMAScript and the web platform, I can't quit you).
 
-
+</details>

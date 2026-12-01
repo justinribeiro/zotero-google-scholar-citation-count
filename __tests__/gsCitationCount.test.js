@@ -1,334 +1,348 @@
-const base = require('../src/gscc.js');
-const hasCitation = require('./__data__/gsResponseHasCitation.js');
-const hasCitation2023Version = require('./__data__/gsResponseHasCitationJuly2023GSUpdate.js');
-const hasCitation2023VersionAltReturn = require('./__data__/gsResponseHasCitationJuly2023GSUpdateAltSearchCase.js');
-const noCitation = require('./__data__/gsResponseNoCitation.js');
-const hasPaperNoCitations = require('./__data__/gsResponseHasPaperNoCitations.js');
-const hasRecaptcha = require('./__data__/gsResponseHasRecaptcha.js');
-const singleItemWithCount = require('./__data__/zoteroItemsListSingleItemWithCount.js');
-const singleItemWithCountLegacyFormat = require('./__data__/zoteroItemsListSingleItemWithCountLegacyFormat.js');
-const singleItemNoCount = require('./__data__/zoteroItemsListSingleItemWithNoCount.js');
-const singleItemNoTitle = require('./__data__/zoteroItemsListSingleItemWithNoTitle.js');
-const singleItemHtmlTitle = require('./__data__/zoteroItemsListSingleItemWithHtmlTitle.js');
-const singleItemNoCreators = require('./__data__/zoteroItemsListSingleItemWithNoCreators.js');
-const itemsList = require('./__data__/zoteroItemsList.js');
-const extraFieldTester = require('./__data__/extraFieldExtractorData.js');
-
-window.alert = jest.fn();
-jest.useRealTimers();
-
-describe('Verify $__gscc.app sanity', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    jest.useFakeTimers('modern');
-    jest.setSystemTime(new Date(2024, 12, 1));
+const app = require('../src/gscc');
+const metrics = require('../src/metrics');
+const { createItem } = require('./__data__/helpers');
+const doi = '10.1038/nature14539';
+const cross = {
+  DOI: doi,
+  title: ['Deep learning'],
+  author: [{ family: 'LeCun' }],
+  published: { 'date-parts': [[2015]] },
+  'container-title': ['Nature'],
+  ISSN: ['0028-0836'],
+  'is-referenced-by-count': 21,
+  'reference-count': 30,
+  publisher: 'Nature',
+};
+const alex = {
+  doi: 'https://doi.org/' + doi,
+  cited_by_count: 42,
+  open_access: { oa_status: 'green' },
+  primary_topic: { display_name: 'ML' },
+  primary_location: { source: { display_name: 'Nature', issn: ['0028-0836'] } },
+};
+const snapshot = {
+  year: 2025,
+  rows: [
+    [
+      'Nature',
+      '14764687, 00280836',
+      'Q1',
+      19.713,
+      1495,
+      'Multidisciplinary (Q1)',
+      'United Kingdom',
+      'Nature',
+    ],
+  ],
+};
+function item(data = {}) {
+  const paper = createItem({
+    title: 'Deep learning',
+    DOI: doi,
+    ISSN: '',
+    date: '2015',
+    publicationTitle: '',
+    creators: [],
+    extra: 'Original note',
+    ...data,
   });
-
-  it('init() should set app', () => {
-    const id = 'gscc';
-    const version = '4.0.0';
-    const rootURI = 'justinribeiro.com';
-    base.$__gscc.app.init({ id, version, rootURI });
-
-    expect(base.$__gscc.app.__initialized).toBe(true);
+  paper.isRegularItem = () => true;
+  paper.isEditable = () => true;
+  paper.saveTx = jest.fn(async () => {});
+  return paper;
+}
+function reply(data, status = 200, retry = '') {
+  return {
+    status,
+    responseText: typeof data === 'string' ? data : JSON.stringify(data),
+    getResponseHeader: () => retry,
+  };
+}
+function respond(handler) {
+  Zotero.HTTP.request = jest.fn(async (method, url) => handler(url));
+}
+const refresh = (...items) => app.processItems(items);
+beforeEach(() => {
+  Zotero.Prefs.get = () => undefined;
+  Zotero.Prefs.set = jest.fn();
+  Zotero.Libraries = { userLibraryID: 1 };
+  app.init(snapshot);
+  Zotero.HTTP = {};
+  Zotero.logError = jest.fn();
+  Zotero.Promise = { delay: jest.fn(async () => {}) };
+  respond((url) =>
+    url.includes('api.crossref.org') ? reply({ message: cross }) : reply(alex),
+  );
+});
+test('DOI-only multi-source lookup saves once, preserves Extra and renders source-specific metrics', async () => {
+  const paper = item({ title: '', extra: 'Original note\nGSCC:0000009' });
+  expect((await refresh(paper, paper)).stats.updated).toBe(1);
+  expect(Zotero.HTTP.request).toHaveBeenCalledTimes(2);
+  expect(paper.saveTx).toHaveBeenCalledTimes(1);
+  expect(paper.extra).toContain('Original note\nGSCC:0000009\n');
+  expect(app.view(paper)).toMatchObject({
+    gsccCount: 42,
+    source: 'OpenAlex',
+    crossref: 21,
+    google: 9,
+    quartile: 'Q1',
+    hIndex: 1495,
+    references: 30,
+    topic: 'ML',
+    oa: 'green',
+    sjr: 19.713,
+    categories: 'Multidisciplinary (Q1)',
   });
-
-  it('getCiteCount() should return number', () => {
-    const test = base.$__gscc.app.getCiteCount(hasCitation.data);
-    expect(test).toBe(1028);
+});
+test('title search needs one confirmed candidate; respects authors, year, title, ambiguity', async () => {
+  const paper = item({ DOI: '', creators: [{ lastName: 'LeCun' }] });
+  let candidates = [
+    { ...cross, title: ['Other'] },
+    { ...cross, published: { 'date-parts': [[2010]] } },
+    { ...cross, author: [{ family: 'Other' }] },
+    cross,
+  ];
+  respond((url) =>
+    url.includes('crossref')
+      ? reply({ message: { items: candidates } })
+      : reply(alex),
+  );
+  expect((await refresh(paper)).stats.updated).toBe(1);
+  expect(Zotero.HTTP.request.mock.calls[0][1]).toContain(
+    'query.bibliographic=',
+  );
+  const before = paper.extra;
+  candidates = [cross, { ...cross, DOI: '10.1234/other' }];
+  expect((await refresh(paper)).stats.missing).toBe(1);
+  expect(paper.extra).toBe(before);
+  candidates = [cross];
+  const journalOnly = item({ DOI: '', publicationTitle: 'Nature' });
+  expect((await refresh(journalOnly)).stats.updated).toBe(1);
+  expect((await refresh(item({ DOI: '' }))).stats.missing).toBe(1);
+});
+test('metadata for a different DOI is rejected; item identity changes do not display stale data', async () => {
+  const paper = item();
+  await refresh(paper);
+  paper.DOI = '10.1234/other';
+  expect(app.view(paper).gsccCount).toBeUndefined();
+  expect((await refresh(paper)).stats.missing).toBe(1);
+  expect(paper.saveTx).toHaveBeenCalledTimes(1);
+});
+test('OpenAlex title fallback can resolve a work with no DOI after Crossref is unavailable', async () => {
+  const paper = item({ DOI: '', creators: [{ lastName: 'LeCun' }] });
+  const work = {
+    ...alex,
+    doi: null,
+    id: 'https://openalex.org/W123',
+    display_name: 'Deep learning',
+    publication_year: 2015,
+    authorships: [{ author: { display_name: 'Yann LeCun' } }],
+  };
+  let works = [work];
+  respond((url) =>
+    url.includes('crossref') ? reply('', 503) : reply({ results: works }),
+  );
+  expect((await refresh(paper)).stats.partial).toBe(1);
+  expect(app.view(paper)).toMatchObject({ openalex: 42, quartile: 'Q1' });
+  works = [work, { ...work, id: 'https://openalex.org/W999' }];
+  const saved = paper.extra;
+  expect((await refresh(paper)).stats.failed).toBe(1);
+  expect(paper.extra).toBe(saved);
+});
+test('offline and ambiguous journals; conflicts must remain blank', async () => {
+  const find = metrics.createJournalIndex({
+    year: 2025,
+    rows: [
+      ...snapshot.rows,
+      ['Nature', '11112222', 'Q2'],
+      ['Other', '33334444', 'Q3'],
+    ],
   });
-
-  it('getCiteCount() should return number from July 2023 GS UI Update', () => {
-    const test = base.$__gscc.app.getCiteCount(hasCitation2023Version.data);
-    expect(test).toBe(2468);
+  expect(find({ journal: 'Nature' })).toBeNull();
+  expect(find({ issn: '0028-0836 3333-4444' })).toBeNull();
+  expect(find({ issn: '0028-0836', journal: 'NA' }).quartile).toBe('Q1');
+  expect(find({}, { openalex: { journal: 'Other' } }).quartile).toBe('Q3');
+  expect(app.view(item({ ISSN: '1476-4687' })).quartile).toBe('Q1');
+  expect(
+    (await refresh(item({ title: '', DOI: '', publicationTitle: 'Nature' })))
+      .stats.journalOnly,
+  ).toBe(1);
+  expect((await refresh(item({ title: '', DOI: '' }))).stats.missing).toBe(1);
+  expect(Zotero.HTTP.request).not.toHaveBeenCalled();
+});
+test('429 honors cooldown; a healthy second provider still writes zero as a real count', async () => {
+  const paper = item();
+  respond((url) =>
+    url.includes('crossref')
+      ? reply('', 429, '120')
+      : reply({ ...alex, cited_by_count: 0 }),
+  );
+  expect((await refresh(paper)).stats.partial).toBe(1);
+  expect(app.view(paper)).toMatchObject({ gsccCount: 0, source: 'OpenAlex' });
+  const next = await refresh(paper);
+  expect(next.issues.join()).toContain('cooldown');
+  expect(Zotero.HTTP.request).toHaveBeenCalledTimes(3);
+});
+test('missing counts, network failure and malformed reply retain previous values and timestamp', async () => {
+  const paper = item();
+  await refresh(paper);
+  const old = metrics.readArticle(paper.extra, doi);
+  respond((url) => {
+    if (url.includes('openalex')) throw Error('offline');
+    return reply({ message: { ...cross, 'is-referenced-by-count': null } });
   });
-
-  it('getCiteCount() should return number from July 2023 GS UI Update - Alt Case!', () => {
-    const test = base.$__gscc.app.getCiteCount(
-      hasCitation2023VersionAltReturn.data,
-    );
-    expect(test).toBe(2468);
+  expect((await refresh(paper)).stats.partial).toBe(1);
+  expect(metrics.readArticle(paper.extra, doi).crossref.countUpdated).toBe(
+    old.crossref.countUpdated,
+  );
+  const saved = paper.extra;
+  respond(() => reply('not-json'));
+  expect((await refresh(paper)).stats.failed).toBe(1);
+  expect(paper.extra).toBe(saved);
+  expect(app.view(paper).gsccCount).toBe(42);
+});
+test('skip non-writable and child items, roll back rejected save and continue', async () => {
+  const bad = item(),
+    good = item(),
+    readOnly = item(),
+    child = item();
+  readOnly.isEditable = () => false;
+  child.isRegularItem = () => false;
+  bad.saveTx.mockRejectedValueOnce(Error('read only'));
+  expect((await refresh(bad, good, readOnly, child)).stats).toMatchObject({
+    failed: 1,
+    updated: 1,
+    skipped: 2,
   });
-
-  it('getCiteCount() should return -1, no data', () => {
-    const test = base.$__gscc.app.getCiteCount(noCitation.data);
-    expect(test).toBe(-1);
+  expect(bad.extra).toBe('Original note');
+  expect(app.view(child)).toEqual({});
+});
+test('queued refresh checks item identity before saving and survives shutdown', async () => {
+  const paper = item();
+  respond(() => {
+    paper.DOI = '10.1234/changed';
+    return reply({ message: cross });
   });
-
-  it('getCiteCount() should return 0, no count', () => {
-    const test = base.$__gscc.app.getCiteCount(hasPaperNoCitations.data);
-    expect(test).toBe(0);
+  expect((await refresh(paper)).stats.skipped).toBe(1);
+  expect(paper.extra).toBe('Original note');
+  app.shutdown();
+  await refresh(item());
+  expect(Zotero.HTTP.request).toHaveBeenCalledTimes(2);
+});
+test('manual Scholar can succeed; 403 and verification still offer the verification flow', async () => {
+  const paper = item({
+    title: 'Organizing for innovation in the digitized world',
   });
+  const html = require('./__data__/gsResponseHasCitationJuly2023GSUpdate').data;
+  respond(() => reply(html));
+  const callback = jest.fn();
+  expect(
+    (await app.processItems([paper], 'scholar', callback)).stats.updated,
+  ).toBe(1);
+  expect(callback).toHaveBeenCalledWith(1, 1);
+  expect(app.view(paper).google).toBe(2468);
+  const saved = paper.extra;
+  for (const res of [
+    reply('', 403),
+    reply('<title>Verifying...</title>'),
+  ]) {
+    app.init(snapshot);
+    respond(() => res);
+    const report = await app.processItems([paper, item()], 'scholar');
+    expect(report.stats).toMatchObject({ failed: 1, skipped: 1 });
+    expect(Zotero.HTTP.request).toHaveBeenCalledTimes(1);
+    expect(paper.extra).toBe(saved);
+  }
+  app.init(snapshot);
+  respond(() => reply('', 404));
+  Zotero.Prefs.get = (key) =>
+    key.endsWith('useRandomWait') ? true : undefined;
+  expect(
+    (await app.processItems([paper, item({ title: '' })], 'scholar')).stats,
+  ).toMatchObject({ missing: 1, skipped: 1 });
+  expect(Zotero.Promise.delay).toHaveBeenCalled();
+});
 
-  it('buildcitecountstring() string + count', () => {
-    const count = base.$__gscc.app.getCiteCount(hasCitation.data);
-    const test = base.$__gscc.app.buildCiteCountString(count);
-    expect(test).toEqual('GSCC: 0001028 2025-01-01T08:00:00.000Z 0');
+test('Scholar 429 switches the current and remaining items to the APIs; cooldown skips Scholar on the next click', async () => {
+  const legacy = 'GSCC: 0000031 2025-01-01T00:00:00Z 0';
+  const paper = item({ extra: legacy });
+  let scholarCalls = 0;
+  respond((url) => {
+    if (url.includes('api.crossref.org')) return reply({ message: cross });
+    if (url.includes('api.openalex.org')) return reply({ ...alex, cited_by_count: 0 });
+    scholarCalls++;
+    return reply('', 429, '120');
   });
+  Zotero.Prefs.get = key => key.endsWith('useRandomWait') || undefined;
+  const progress = jest.fn();
+  const first = await app.processItems([paper, item()], 'scholar', progress);
+  expect(first.stats).toMatchObject({ updated: 2, failed: 0, skipped: 0 });
+  expect(first.fallback).toEqual({ count: 2 });
+  expect(first.verify).toBeUndefined();
+  expect(progress.mock.calls).toEqual([[1, 2], [2, 2]]);
+  expect(app.view(paper)).toMatchObject({ google: 31, gsccCount: 0, source: 'OpenAlex', crossref: 21 });
+  expect(paper.extra).toContain(legacy);
+  const second = await app.processItems([item({ title: '' })], 'scholar');
+  expect(second.stats.updated).toBe(1);
+  expect(second.fallback).toEqual({ count: 1 });
+  expect(scholarCalls).toBe(1);
+  expect(Zotero.Promise.delay).not.toHaveBeenCalled();
 
-  it('buildcitecountstring() string + no data', () => {
-    const count = base.$__gscc.app.getCiteCount(noCitation.data);
-    const test = base.$__gscc.app.buildCiteCountString(count);
-    expect(test).toEqual('GSCC: NoCitationData 2025-01-01T08:00:00.000Z 0');
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 121000);
+  try {
+    await app.processItems([paper], 'scholar');
+    expect(scholarCalls).toBe(2);
+  } finally { clock.mockRestore(); }
+});
+
+test('unsuccessful fallback keeps the previous count and reports zero retrieved', async () => {
+  const before = 'Original note\nGSCC:0000009';
+  const paper = item({ extra: before });
+  respond(url => url.includes('scholar') ? reply('', 429) : reply('', 404));
+  const report = await app.processItems([paper], 'scholar');
+  expect(report.stats.missing).toBe(1);
+  expect(report.fallback.count).toBe(0);
+  expect(paper.extra).toBe(before);
+  expect(paper.saveTx).not.toHaveBeenCalled();
+});
+
+test('automatic refresh includes old personal items and skips fresh counts, group items and opt-outs', async () => {
+  const paper = item({ libraryID: 1 });
+  const run = entries => app.processItems(entries, 'auto');
+  let enabled = true;
+  Zotero.Prefs.get = key => key.endsWith('useAutoCountUpdate') && enabled;
+  expect((await run([item({libraryID: 2}), item({libraryID: 1, title: '', DOI: ''})])).stats.skipped).toBe(2);
+  expect((await run([paper])).stats.updated).toBe(1);
+  expect((await run([paper])).stats.skipped).toBe(1);
+  expect(Zotero.HTTP.request).toHaveBeenCalledTimes(2);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 8 * 86400000);
+  try {
+    expect((await run([paper])).stats.updated).toBe(1);
+    enabled = false;
+    expect((await run([paper])).stats.skipped).toBe(1);
+  } finally { clock.mockRestore(); }
+});
+
+test('automatic refresh honors stored provider backoff after restarting and rechecks enablement before saving', async () => {
+  const prefs = new Map([['extensions.zotero.gscc.useAutoCountUpdate', true]]);
+  Zotero.Prefs.get = key => prefs.get(key);
+  Zotero.Prefs.set = (key, value) => prefs.set(key, value);
+  respond(() => reply('', 429, '120'));
+  const paper = item({libraryID: 1});
+  await app.processItems([paper], 'auto');
+  const retryAt = app.autoResumeAt();
+  expect(retryAt).toBeGreaterThan(Date.now());
+  app.init(snapshot);
+  expect(app.autoResumeAt()).toBe(retryAt);
+  await app.processItems([paper], 'auto');
+  expect(Zotero.HTTP.request).toHaveBeenCalledTimes(2);
+  prefs.delete('extensions.zotero.gscc.retryAfterOpenAlex');
+  app.init(snapshot);
+  expect(app.autoResumeAt()).toBe(0);
+  respond(() => {
+    prefs.set('extensions.zotero.gscc.useAutoCountUpdate', false);
+    return reply(alex);
   });
-
-  it('generateItemUrl() should output string', async () => {
-    const string = await base.$__gscc.app.generateItemUrl(
-      singleItemNoCount.data,
-    );
-    expect(string).toEqual(
-      'https://scholar.google.com/scholar?hl=en&q=%22Potential%20Biases%20in%20Leadership%20Measures:%20How%20Prototypes,%20Leniency,%20and%20General%20Satisfaction%20Relate%20to%20Ratings%20and%20Rankings%20of%20Transformational%20and%20Transactional%20Leadership%20Constructs%22&as_epq=&as_occt=title&num=1&as_sauthors=Bass+Avolio',
-    );
-  });
-
-  it('generateItemUrl() should handle HTML in title', async () => {
-    const string = await base.$__gscc.app.generateItemUrl(
-      singleItemHtmlTitle.data,
-    );
-    expect(string).toEqual(
-      'https://scholar.google.com/scholar?hl=en&q=%22(Y0.25Yb0.25Er0.25Lu0.25)2(Zr0.5Hf0.5)2O7:%20a%20defective%20fluorite%20structured%20high%20entropy%20ceramic%20with%20low%20thermal%20conductivity%20and%20close%20thermal%20expansion%20coefficient%20to%20Al2O3%22&as_epq=&as_occt=title&num=1&as_sauthors=Zhao+Chen+Xiang+Dai+Wang',
-    );
-  });
-
-  it('updateItem() should change extra field when legacy data present', () => {
-    const item = singleItemWithCountLegacyFormat.data;
-    const extra = jest.spyOn(item, 'setField');
-    const tx = jest.spyOn(item, 'saveTx');
-    base.$__gscc.app.updateItem(item, 400);
-    expect(extra).toHaveBeenCalled();
-    expect(tx).toHaveBeenCalled();
-    expect(item.getField('extra')).toEqual(
-      'GSCC: 0000400 2025-01-01T08:00:00.000Z 0.22 \nPublisher: SAGE Publications Inc',
-    );
-  });
-
-  it('updateItem() should change extra field when data present', () => {
-    const item = singleItemWithCount.data;
-    const extra = jest.spyOn(item, 'setField');
-    const tx = jest.spyOn(item, 'saveTx');
-    base.$__gscc.app.updateItem(item, 1000);
-    expect(extra).toHaveBeenCalled();
-    expect(tx).toHaveBeenCalled();
-    expect(item.getField('extra')).toEqual(
-      'GSCC: 0001000 2025-01-01T08:00:00.000Z 0.54 \nPublisher: SAGE Publications Inc',
-    );
-  });
-
-  it('updateItem() should change extra field when no data present', () => {
-    const item = { ...singleItemNoCount.data };
-    const extra = jest.spyOn(item, 'setField');
-    const tx = jest.spyOn(item, 'saveTx');
-    base.$__gscc.app.updateItem(item, 10);
-    expect(extra).toHaveBeenCalled();
-    expect(tx).toHaveBeenCalled();
-    expect(item.getField('extra')).toEqual(
-      'GSCC: 0000010 2025-01-01T08:00:00.000Z 0.01 \n',
-    );
-  });
-
-  it('hasRequiredFields() should return true with sane data', () => {
-    const item = { ...singleItemNoCount.data };
-    const test = base.$__gscc.app.hasRequiredFields(item);
-    expect(test).toBe(true);
-  });
-
-  it('hasRequiredFields() should return false with no title', () => {
-    const item = singleItemNoTitle.data;
-    const test = base.$__gscc.app.hasRequiredFields(item);
-    expect(test).toBe(false);
-  });
-
-  it('hasRequiredFields() should return false with no creators', () => {
-    const item = singleItemNoCreators.data;
-    const test = base.$__gscc.app.hasRequiredFields(item);
-    expect(test).toBe(false);
-  });
-
-  it('processCitationResponse() 200 should set item data', () => {
-    const item = { ...singleItemNoCount.data };
-    const targetUrl = base.$__gscc.app.generateItemUrl(singleItemNoCount.data);
-    base.$__gscc.app.processCitationResponse(
-      200,
-      hasCitation.data,
-      null,
-      targetUrl,
-      item,
-      (item, citeCount) => {
-        base.$__gscc.app.updateItem(item, citeCount);
-      },
-    );
-    expect(item.getField('extra')).toEqual(
-      'GSCC: 0001028 2025-01-01T08:00:00.000Z 0.56 \n',
-    );
-  });
-
-  it('processCitationResponse() 200 should warn on console when item not found', () => {
-    const warn = jest.spyOn(base.$__gscc.debugger, 'warn');
-    const item = { ...singleItemNoCount.data };
-    const targetUrl = base.$__gscc.app.generateItemUrl(singleItemNoCount.data);
-    base.$__gscc.app.processCitationResponse(
-      200,
-      noCitation.data,
-      null,
-      targetUrl,
-      item,
-      (item, citeCount) => {
-        base.$__gscc.app.updateItem(item, citeCount);
-      },
-    );
-    expect(warn).toHaveBeenCalled();
-  });
-
-  it('processCitationResponse() 200 should open window on recaptcha', () => {
-    const warn = jest.spyOn(base.$__gscc.debugger, 'warn');
-    const openWindow = jest.spyOn(base.$__gscc.util, 'openRecaptchaWindow');
-    const item = { ...singleItemNoCount.data };
-    const targetUrl = base.$__gscc.app.generateItemUrl(singleItemNoCount.data);
-    base.$__gscc.app.processCitationResponse(
-      200,
-      hasRecaptcha.data,
-      null,
-      targetUrl,
-      item,
-      (item, citeCount) => {
-        base.$__gscc.app.updateItem(item, citeCount);
-      },
-    );
-    expect(warn).toHaveBeenCalled();
-    expect(openWindow).toHaveBeenCalled();
-  });
-
-  it('processCitationResponse() 404 should console error', () => {
-    const warn = jest.spyOn(base.$__gscc.debugger, 'error');
-    const item = { ...singleItemNoCount.data };
-    const targetUrl = base.$__gscc.app.generateItemUrl(singleItemNoCount.data);
-    base.$__gscc.app.processCitationResponse(
-      404,
-      hasRecaptcha.data,
-      null,
-      targetUrl,
-      item,
-      (item, citeCount) => {
-        base.$__gscc.app.updateItem(item, citeCount);
-      },
-    );
-    expect(warn).toHaveBeenCalled();
-  });
-
-  it('processCitationResponse() 429 should not console warn if retry set', () => {
-    const warn = jest.spyOn(base.$__gscc.debugger, 'warn');
-    const item = { ...singleItemNoCount.data };
-    const targetUrl = base.$__gscc.app.generateItemUrl(singleItemNoCount.data);
-    base.$__gscc.app.processCitationResponse(
-      429,
-      hasRecaptcha.data,
-      null,
-      targetUrl,
-      item,
-      (item, citeCount) => {
-        base.$__gscc.app.updateItem(item, citeCount);
-      },
-    );
-    expect(warn).toHaveBeenCalledTimes(0);
-  });
-
-  it('processCitationResponse() 429 should console warn if retry set', () => {
-    const warn = jest.spyOn(base.$__gscc.debugger, 'warn');
-    const item = { ...singleItemNoCount.data };
-    const targetUrl = base.$__gscc.app.generateItemUrl(singleItemNoCount.data);
-    base.$__gscc.app.processCitationResponse(
-      429,
-      hasRecaptcha.data,
-      2000,
-      targetUrl,
-      item,
-      (item, citeCount) => {
-        base.$__gscc.app.updateItem(item, citeCount);
-      },
-    );
-    expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('processCitationResponse() 500 should console error', () => {
-    const error = jest.spyOn(base.$__gscc.debugger, 'error');
-    const item = { ...singleItemNoCount.data };
-    const targetUrl = base.$__gscc.app.generateItemUrl(singleItemNoCount.data);
-    base.$__gscc.app.processCitationResponse(
-      500,
-      hasRecaptcha.data,
-      null,
-      targetUrl,
-      item,
-      (item, citeCount) => {
-        base.$__gscc.app.updateItem(item, citeCount);
-      },
-    );
-    expect(error).toHaveBeenCalledTimes(1);
-  });
-
-  it('addToWindow sets up world', async () => {
-    const info = jest.spyOn(base.$__gscc.debugger, 'info');
-
-    // there's no menu in JSDOM, so we make one temp wise
-    const ele = global.document.createElement('div');
-    ele.id = 'zotero-itemmenu';
-    global.document.body.appendChild(ele);
-
-    await base.$__gscc.app.addToWindow(global.window);
-
-    // expect(base.$__gscc.app.__citedByPrefix).toBe('gscc-citedByPrefix');
-    expect(info).toHaveBeenCalledTimes(1);
-  });
-
-  it('removeFromWindow runs failsafe in case unregister fails', async () => {
-    const info = jest.spyOn(base.$__gscc.debugger, 'info');
-
-    // there's no menu in JSDOM, so we make one temp wise
-    const ele = global.document.createElement('div');
-    ele.id = 'gscc-get-count';
-    global.document.body.appendChild(ele);
-
-    await base.$__gscc.app.removeFromWindow(global.window);
-
-    expect(info).toHaveBeenCalledTimes(1);
-  });
-
-  it('processItems burns correctly', async () => {
-    const info = jest.spyOn(base.$__gscc.debugger, 'info');
-    jest.spyOn($__gscc.app, 'retrieveCitationData');
-    jest.spyOn($__gscc.app, 'processCitationResponse');
-    await base.$__gscc.app.processItems(itemsList);
-
-    expect(info).toHaveBeenCalledTimes(6);
-  });
-
-  it('getApiEndpoint handles bad data URL', async () => {
-    const alert = jest.spyOn(global.window, 'alert');
-    base.$__gscc.app.__preferenceDefaults.defaultGsApiEndpoint = 'gibbgerish';
-    await base.$__gscc.app.getApiEndpoint();
-
-    expect(alert).toHaveBeenCalledTimes(1);
-  });
-
-  it('verify field key lookup in setColumnData', () => {
-    const item = singleItemWithCount.data;
-    const citeCount = base.$__gscc.app.setColumnData(item, 'citationCount');
-    expect(citeCount).toBe(1000);
-
-    const lastUpdated = base.$__gscc.app.setColumnData(item, 'lastUpdated');
-    expect(lastUpdated).toBe('1/1/2025, 12:00:00 AM');
-
-    const relevanceScore = base.$__gscc.app.setColumnData(
-      item,
-      'relevanceScore',
-    );
-    expect(relevanceScore).toBe(0.54);
-  });
-
-  it('extra Field Extractor tests', () => {
-    for (const test of extraFieldTester) {
-      const verify = base.$__gscc.app.extraFieldExtractor(test.string);
-      expect(verify).toEqual(test.expectedResult);
-    }
-  });
+  expect((await app.processItems([paper], 'auto')).stats.skipped).toBe(1);
+  expect(paper.saveTx).not.toHaveBeenCalled();
 });
