@@ -3,9 +3,9 @@
     "justin@justinribeiro.com": {
       "updates": [
         {
-          "version": "7.0.0",
-          "update_link": "https://github.com/justinribeiro/zotero-google-scholar-citation-count/releases/download/v7.0.0/zotero-google-scholar-citation-count-7.0.0.xpi",
-          "update_hash": "sha256:2fb469b7e44a210df016714e915b4a1679073d99962d386d27a2dd63137d8606",
+          "version": "8.0.0",
+          "update_link": "https://github.com/justinribeiro/zotero-google-scholar-citation-count/releases/download/v8.0.0/zotero-google-scholar-citation-count-8.0.0.xpi",
+          "update_hash": "sha256:b2b05f9ba4963553238d402d78408903c6a54a2f7e939cb7cb5ab8e53bda00b7",
           "applications": {
             "zotero": {
               "strict_min_version": "9.999",

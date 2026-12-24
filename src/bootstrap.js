@@ -10,11 +10,11 @@ function log(msg) {
 }
 
 function install() {
-  log('Installed GSCC 5.0.0');
+  log('Installed GSCC 8.0.0');
 }
 
 async function startup({ id, version, rootURI }, reason) {
-  log('Starting GSCC 5.0.0');
+  log('Starting GSCC 8.0.0');
 
   var aomStartup = Cc['@mozilla.org/addons/addon-manager-startup;1'].getService(
     Ci.amIAddonManagerStartup,
